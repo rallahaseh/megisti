@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, Eye, EyeOff, ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-import { useSignIn } from '@clerk/nextjs/legacy'
+import { useSignIn } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,7 +31,7 @@ function clerkMessage(err: unknown): string {
 
 export default function LoginPage() {
   const router = useRouter()
-  const { isLoaded, signIn, setActive } = useSignIn()
+  const { signIn } = useSignIn()
   const [method, setMethod] = useState<LoginMethod>('password')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -39,33 +39,29 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [checkingInbox, setCheckingInbox] = useState(false)
-  const cancelFlowRef = useRef<(() => void) | null>(null)
 
-  useEffect(() => {
-    return () => {
-      cancelFlowRef.current?.()
-    }
-  }, [])
+  const goToStudio = ({ decorateUrl }: { decorateUrl: (url: string) => string }) => {
+    router.push(decorateUrl('/brands'))
+    router.refresh()
+  }
 
   async function handlePassword(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signIn || !setActive) return
     setLoading(true)
 
     try {
-      const result = await signIn.create({
-        identifier: email,
-        password,
-        strategy: 'password',
-      })
-      if (result.status === 'complete' && result.createdSessionId) {
-        await setActive({ session: result.createdSessionId })
-        router.push('/brands')
-        router.refresh()
+      const { error: passwordError } = await signIn.password({ identifier: email, password })
+      if (passwordError) {
+        setError(clerkMessage(passwordError))
         return
       }
-      setError('Unable to complete sign-in. Please try again.')
+      if (signIn.status !== 'complete') {
+        setError('Unable to complete sign-in. Please try again.')
+        return
+      }
+      const { error: finalizeError } = await signIn.finalize({ navigate: goToStudio })
+      if (finalizeError) setError(clerkMessage(finalizeError))
     } catch (err) {
       setError(clerkMessage(err))
     } finally {
@@ -76,52 +72,43 @@ export default function LoginPage() {
   async function handleMagicLink(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signIn || !setActive) return
     setLoading(true)
-    cancelFlowRef.current?.()
 
     try {
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = signIn.createEmailLinkFlow()
-      cancelFlowRef.current = cancelEmailLinkFlow
+      const { error: createError } = await signIn.create({ identifier: email })
+      if (createError) {
+        setError(clerkMessage(createError))
+        return
+      }
 
-      const created = await signIn.create({ identifier: email })
-      const emailLinkFactor = created.supportedFirstFactors?.find(
-        (factor): factor is Extract<typeof factor, { strategy: 'email_link' }> =>
-          factor.strategy === 'email_link',
-      )
-      if (!emailLinkFactor) {
-        setError('Email link sign-in is not available for this account.')
-        setLoading(false)
+      const { error: sendError } = await signIn.emailLink.sendLink({
+        verificationUrl: `${window.location.origin}/auth/verify?flow=signin`,
+      })
+      if (sendError) {
+        setError(clerkMessage(sendError))
         return
       }
 
       setCheckingInbox(true)
       setLoading(false)
 
-      const attempt = await startEmailLinkFlow({
-        emailAddressId: emailLinkFactor.emailAddressId,
-        redirectUrl: `${window.location.origin}/auth/verify`,
-      })
-
-      if (
-        attempt.firstFactorVerification.status === 'verified' &&
-        attempt.status === 'complete' &&
-        attempt.createdSessionId
-      ) {
-        await setActive({ session: attempt.createdSessionId })
-        router.push('/brands')
-        router.refresh()
+      const { error: waitError } = await signIn.emailLink.waitForVerification()
+      setCheckingInbox(false)
+      if (waitError) {
+        setError(clerkMessage(waitError))
         return
       }
 
-      if (attempt.firstFactorVerification.status === 'expired') {
-        setCheckingInbox(false)
+      if (signIn.emailLink.verification?.status === 'expired') {
         setError('The email link has expired. Request a new one.')
         return
       }
-
-      setCheckingInbox(false)
-      setError('Unable to complete sign-in. Please try again.')
+      if (signIn.status !== 'complete') {
+        setError('Unable to complete sign-in. Please try again.')
+        return
+      }
+      const { error: finalizeError } = await signIn.finalize({ navigate: goToStudio })
+      if (finalizeError) setError(clerkMessage(finalizeError))
     } catch (err) {
       setCheckingInbox(false)
       setError(clerkMessage(err))
@@ -220,7 +207,7 @@ export default function LoginPage() {
               )}
             </CardContent>
             <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading || !isLoaded}>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
                 {loading
                   ? method === 'password'
                     ? 'Logging in…'

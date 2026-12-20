@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Check, ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-import { useSignUp } from '@clerk/nextjs/legacy'
+import { useSignUp } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,55 +28,62 @@ function clerkMessage(err: unknown): string {
 
 export default function SignUpPage() {
   const router = useRouter()
-  const { isLoaded, signUp, setActive } = useSignUp()
+  const { signUp } = useSignUp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
-  const cancelFlowRef = useRef<(() => void) | null>(null)
-
-  useEffect(() => {
-    return () => {
-      cancelFlowRef.current?.()
-    }
-  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signUp || !setActive) return
     setLoading(true)
-    cancelFlowRef.current?.()
 
     try {
-      await signUp.create({
-        emailAddress: email,
-        password,
-      })
+      const { error: passwordError } = await signUp.password({ emailAddress: email, password })
+      if (passwordError) {
+        setError(clerkMessage(passwordError))
+        return
+      }
 
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = signUp.createEmailLinkFlow()
-      cancelFlowRef.current = cancelEmailLinkFlow
+      const { error: sendError } = await signUp.verifications.sendEmailLink({
+        verificationUrl: `${window.location.origin}/auth/verify?flow=signup`,
+      })
+      if (sendError) {
+        setError(clerkMessage(sendError))
+        return
+      }
 
       setSuccess(true)
       setLoading(false)
 
-      const attempt = await startEmailLinkFlow({
-        redirectUrl: `${window.location.origin}/auth/verify`,
-      })
+      const { error: waitError } = await signUp.verifications.waitForEmailLinkVerification()
+      if (waitError) {
+        setSuccess(false)
+        setError(clerkMessage(waitError))
+        return
+      }
+      if (signUp.status !== 'complete') {
+        setSuccess(false)
+        setError('Unable to complete sign-up. Please try again.')
+        return
+      }
 
-      if (
-        attempt.verifications.emailAddress.status === 'verified' &&
-        attempt.status === 'complete' &&
-        attempt.createdSessionId
-      ) {
-        await setActive({ session: attempt.createdSessionId })
-        router.push('/brands')
-        router.refresh()
+      const { error: finalizeError } = await signUp.finalize({
+        navigate: ({ decorateUrl }) => {
+          router.push(decorateUrl('/brands'))
+          router.refresh()
+        },
+      })
+      if (finalizeError) {
+        setSuccess(false)
+        setError(clerkMessage(finalizeError))
       }
     } catch (err) {
       setSuccess(false)
       setError(clerkMessage(err))
+    } finally {
       setLoading(false)
     }
   }
@@ -165,7 +172,7 @@ export default function SignUpPage() {
               <div id="clerk-captcha" />
             </CardContent>
             <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading || !isLoaded}>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
                 {loading ? 'Creating account…' : 'Sign up'}
               </Button>
               <p className="text-center text-[12px] text-muted-foreground">
