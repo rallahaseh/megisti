@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Check, Eye, EyeOff, ImagePlus, KeyRound, Palette } from 'lucide-react'
+import { Eye, EyeOff, ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { useSignIn } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
@@ -20,7 +20,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 
-type LoginMethod = 'password' | 'link'
+type LoginMethod = 'password' | 'code'
 
 function clerkMessage(err: unknown): string {
   if (isClerkAPIResponseError(err) && err.errors[0]?.longMessage) {
@@ -35,10 +35,11 @@ export default function LoginPage() {
   const [method, setMethod] = useState<LoginMethod>('password')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [codeSent, setCodeSent] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [checkingInbox, setCheckingInbox] = useState(false)
 
   const goToStudio = ({ decorateUrl }: { decorateUrl: (url: string) => string }) => {
     router.push(decorateUrl('/brands'))
@@ -69,38 +70,34 @@ export default function LoginPage() {
     }
   }
 
-  async function handleMagicLink(e: React.FormEvent) {
+  async function handleCode(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     setLoading(true)
 
     try {
-      const { error: createError } = await signIn.create({ identifier: email })
-      if (createError) {
-        setError(clerkMessage(createError))
+      // Step 1: look up the account and email a code.
+      if (!codeSent) {
+        const { error: createError } = await signIn.create({ identifier: email })
+        if (createError) {
+          setError(clerkMessage(createError))
+          return
+        }
+
+        const { error: sendError } = await signIn.emailCode.sendCode()
+        if (sendError) {
+          setError(clerkMessage(sendError))
+          return
+        }
+
+        setCodeSent(true)
         return
       }
 
-      const { error: sendError } = await signIn.emailLink.sendLink({
-        verificationUrl: `${window.location.origin}/auth/verify?flow=signin`,
-      })
-      if (sendError) {
-        setError(clerkMessage(sendError))
-        return
-      }
-
-      setCheckingInbox(true)
-      setLoading(false)
-
-      const { error: waitError } = await signIn.emailLink.waitForVerification()
-      setCheckingInbox(false)
-      if (waitError) {
-        setError(clerkMessage(waitError))
-        return
-      }
-
-      if (signIn.emailLink.verification?.status === 'expired') {
-        setError('The email link has expired. Request a new one.')
+      // Step 2: verify the code and activate the session.
+      const { error: verifyError } = await signIn.emailCode.verifyCode({ code })
+      if (verifyError) {
+        setError(clerkMessage(verifyError))
         return
       }
       if (signIn.status !== 'complete') {
@@ -110,11 +107,36 @@ export default function LoginPage() {
       const { error: finalizeError } = await signIn.finalize({ navigate: goToStudio })
       if (finalizeError) setError(clerkMessage(finalizeError))
     } catch (err) {
-      setCheckingInbox(false)
       setError(clerkMessage(err))
     } finally {
       setLoading(false)
     }
+  }
+
+  async function resendCode() {
+    setError(null)
+    setLoading(true)
+    try {
+      const { error: sendError } = await signIn.emailCode.sendCode()
+      if (sendError) setError(clerkMessage(sendError))
+    } catch (err) {
+      setError(clerkMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function changeMethod(next: LoginMethod) {
+    setMethod(next)
+    setCodeSent(false)
+    setCode('')
+    setError(null)
+  }
+
+  function useDifferentEmail() {
+    setCodeSent(false)
+    setCode('')
+    setError(null)
   }
 
   return (
@@ -131,101 +153,137 @@ export default function LoginPage() {
         { icon: KeyRound, label: 'Bring your own OpenAI or Gemini key' },
       ]}
     >
-      {checkingInbox ? (
-        <Card className="shadow-sm">
-          <CardHeader className="items-center text-center">
-            <span className="mb-2 inline-flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[color-mix(in_srgb,hsl(var(--success))_14%,white)] text-success">
-              <Check className="h-5 w-5" />
-            </span>
-            <CardTitle className="text-[22px] font-semibold tracking-tight">Check your inbox</CardTitle>
-            <CardDescription>
-              We sent a sign-in link to <strong className="text-foreground">{email}</strong>. Open
-              it in this browser to continue.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      ) : (
-        <Card className="shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-[22px] font-semibold tracking-tight">Log in</CardTitle>
-            <CardDescription>
-              Enter your email and password, or have us email you a link.
-            </CardDescription>
-          </CardHeader>
-          <form onSubmit={method === 'password' ? handlePassword : handleMagicLink}>
-            <CardContent className="space-y-4">
-              {error && (
-                <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
-                  {error}
-                </div>
-              )}
+      <Card className="shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-[22px] font-semibold tracking-tight">
+            {codeSent ? 'Enter your code' : 'Log in'}
+          </CardTitle>
+          <CardDescription>
+            {codeSent ? (
+              <>
+                We sent a 6-digit code to <strong className="text-foreground">{email}</strong>.
+              </>
+            ) : (
+              'Enter your email and password, or we can email you a sign-in code.'
+            )}
+          </CardDescription>
+        </CardHeader>
+        <form onSubmit={method === 'password' ? handlePassword : handleCode}>
+          <CardContent className="space-y-4">
+            {error && (
+              <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
+                {error}
+              </div>
+            )}
+            {!codeSent && (
               <SegmentedControl
                 aria-label="Sign-in method"
                 className="w-full"
                 value={method}
-                onChange={setMethod}
+                onChange={changeMethod}
                 options={[
                   { value: 'password', label: 'Password' },
-                  { value: 'link', label: 'Email me a link' },
+                  { value: 'code', label: 'Email me a code' },
                 ]}
               />
+            )}
+            {codeSent ? (
               <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="code">Verification code</Label>
                 <Input
-                  id="email"
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  id="code"
+                  inputMode="numeric"
+                  placeholder="123456"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.trim())}
                   required
-                  autoComplete="email"
+                  autoComplete="one-time-code"
                 />
               </div>
-              {method === 'password' && (
+            ) : (
+              <>
                 <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
-                  <div className="relative">
-                    <Input
-                      id="password"
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                      autoComplete="current-password"
-                      className="pr-10"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="email"
+                  />
                 </div>
-              )}
-            </CardContent>
-            <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                {loading
-                  ? method === 'password'
-                    ? 'Logging in…'
-                    : 'Sending link…'
-                  : method === 'password'
-                    ? 'Log in'
-                    : 'Email me a link'}
-              </Button>
+                {method === 'password' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="password">Password</Label>
+                    <div className="relative">
+                      <Input
+                        id="password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                        autoComplete="current-password"
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </CardContent>
+          <CardFooter className="flex flex-col gap-4">
+            <Button type="submit" size="lg" className="w-full" disabled={loading}>
+              {loading
+                ? method === 'password'
+                  ? 'Logging in…'
+                  : codeSent
+                    ? 'Verifying…'
+                    : 'Sending code…'
+                : method === 'password'
+                  ? 'Log in'
+                  : codeSent
+                    ? 'Verify and log in'
+                    : 'Email me a code'}
+            </Button>
+            {codeSent ? (
+              <div className="flex w-full items-center justify-between text-[13px]">
+                <button
+                  type="button"
+                  onClick={resendCode}
+                  disabled={loading}
+                  className="font-medium text-brand underline underline-offset-[2px] disabled:opacity-50"
+                >
+                  Resend code
+                </button>
+                <button
+                  type="button"
+                  onClick={useDifferentEmail}
+                  className="text-muted-foreground underline underline-offset-[2px] hover:text-foreground"
+                >
+                  Use a different email
+                </button>
+              </div>
+            ) : (
               <p className="text-center text-[12px] text-muted-foreground">
                 Don&apos;t have an account?{' '}
                 <Link href="/signup" className="font-medium text-brand underline underline-offset-[2px]">
                   Sign up
                 </Link>
               </p>
-            </CardFooter>
-          </form>
-        </Card>
-      )}
+            )}
+          </CardFooter>
+        </form>
+      </Card>
     </AuthShell>
   )
 }

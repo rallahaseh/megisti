@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, Check, ImagePlus, KeyRound, Palette } from 'lucide-react'
+import { ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { useSignUp } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
@@ -31,9 +31,15 @@ export default function SignUpPage() {
   const { signUp } = useSignUp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [codeSent, setCodeSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
+
+  const goToStudio = ({ decorateUrl }: { decorateUrl: (url: string) => string }) => {
+    router.push(decorateUrl('/brands'))
+    router.refresh()
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -41,54 +47,64 @@ export default function SignUpPage() {
     setLoading(true)
 
     try {
-      const { error: passwordError } = await signUp.password({ emailAddress: email, password })
-      if (passwordError) {
-        setError(clerkMessage(passwordError))
+      // Step 1: create the account and email a code.
+      if (!codeSent) {
+        const { error: passwordError } = await signUp.password({ emailAddress: email, password })
+        if (passwordError) {
+          setError(clerkMessage(passwordError))
+          return
+        }
+
+        const { error: sendError } = await signUp.verifications.sendEmailCode()
+        if (sendError) {
+          setError(clerkMessage(sendError))
+          return
+        }
+
+        setCodeSent(true)
         return
       }
 
-      const { error: sendError } = await signUp.verifications.sendEmailLink({
-        verificationUrl: `${window.location.origin}/auth/verify?flow=signup`,
-      })
-      if (sendError) {
-        setError(clerkMessage(sendError))
-        return
-      }
-
-      setSuccess(true)
-      setLoading(false)
-
-      const { error: waitError } = await signUp.verifications.waitForEmailLinkVerification()
-      if (waitError) {
-        setSuccess(false)
-        setError(clerkMessage(waitError))
+      // Step 2: verify the code and activate the session.
+      const { error: verifyError } = await signUp.verifications.verifyEmailCode({ code })
+      if (verifyError) {
+        setError(clerkMessage(verifyError))
         return
       }
       if (signUp.status !== 'complete') {
-        setSuccess(false)
         setError('Unable to complete sign-up. Please try again.')
         return
       }
 
-      const { error: finalizeError } = await signUp.finalize({
-        navigate: ({ decorateUrl }) => {
-          router.push(decorateUrl('/brands'))
-          router.refresh()
-        },
-      })
-      if (finalizeError) {
-        setSuccess(false)
-        setError(clerkMessage(finalizeError))
-      }
+      const { error: finalizeError } = await signUp.finalize({ navigate: goToStudio })
+      if (finalizeError) setError(clerkMessage(finalizeError))
     } catch (err) {
-      setSuccess(false)
       setError(clerkMessage(err))
     } finally {
       setLoading(false)
     }
   }
 
-  const hero = success ? (
+  async function resendCode() {
+    setError(null)
+    setLoading(true)
+    try {
+      const { error: sendError } = await signUp.verifications.sendEmailCode()
+      if (sendError) setError(clerkMessage(sendError))
+    } catch (err) {
+      setError(clerkMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function useDifferentEmail() {
+    setCodeSent(false)
+    setCode('')
+    setError(null)
+  }
+
+  const hero = codeSent ? (
     <>
       Your studio is <em className="text-[#6FB2C0]">almost open.</em>
     </>
@@ -108,83 +124,111 @@ export default function SignUpPage() {
         { icon: ImagePlus, label: 'Every preset, sized correctly' },
       ]}
     >
-      {success ? (
-        <Card className="shadow-sm">
-          <CardHeader className="items-center text-center">
-            <span className="mb-2 inline-flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[color-mix(in_srgb,hsl(var(--success))_14%,white)] text-success">
-              <Check className="h-5 w-5" />
-            </span>
-            <CardTitle className="text-[22px] font-semibold tracking-tight">Check your email</CardTitle>
-            <CardDescription>
-              We sent a confirmation link to <strong className="text-foreground">{email}</strong>. Open
-              it in this browser to activate your account.
-            </CardDescription>
-          </CardHeader>
-          <CardFooter>
-            <Button asChild variant="secondary" size="lg" className="w-full">
-              <Link href="/login">
-                <ArrowLeft className="h-4 w-4" />
-                Back to login
-              </Link>
-            </Button>
-          </CardFooter>
-        </Card>
-      ) : (
-        <Card className="shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-[22px] font-semibold tracking-tight">Create an account</CardTitle>
-            <CardDescription>
-              Enter your email and password to get started.
-            </CardDescription>
-          </CardHeader>
-          <form onSubmit={handleSubmit}>
-            <CardContent className="space-y-4">
-              {error && (
-                <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
-                  {error}
+      <Card className="shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-[22px] font-semibold tracking-tight">
+            {codeSent ? 'Enter your code' : 'Create an account'}
+          </CardTitle>
+          <CardDescription>
+            {codeSent ? (
+              <>
+                We sent a 6-digit code to <strong className="text-foreground">{email}</strong>.
+              </>
+            ) : (
+              'Enter your email and password to get started.'
+            )}
+          </CardDescription>
+        </CardHeader>
+        <form onSubmit={handleSubmit}>
+          <CardContent className="space-y-4">
+            {error && (
+              <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
+                {error}
+              </div>
+            )}
+            {codeSent ? (
+              <div className="space-y-2">
+                <Label htmlFor="code">Verification code</Label>
+                <Input
+                  id="code"
+                  inputMode="numeric"
+                  placeholder="123456"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.trim())}
+                  required
+                  autoComplete="one-time-code"
+                />
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="email"
+                  />
                 </div>
-              )}
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoComplete="email"
-                />
+                <div className="space-y-2">
+                  <Label htmlFor="password">Password</Label>
+                  <Input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                  />
+                  <p className="text-[12px] text-muted-foreground">At least 8 characters.</p>
+                </div>
+              </>
+            )}
+            <div id="clerk-captcha" />
+          </CardContent>
+          <CardFooter className="flex flex-col gap-4">
+            <Button type="submit" size="lg" className="w-full" disabled={loading}>
+              {loading
+                ? codeSent
+                  ? 'Verifying…'
+                  : 'Creating account…'
+                : codeSent
+                  ? 'Verify and continue'
+                  : 'Sign up'}
+            </Button>
+            {codeSent ? (
+              <div className="flex w-full items-center justify-between text-[13px]">
+                <button
+                  type="button"
+                  onClick={resendCode}
+                  disabled={loading}
+                  className="font-medium text-brand underline underline-offset-[2px] disabled:opacity-50"
+                >
+                  Resend code
+                </button>
+                <button
+                  type="button"
+                  onClick={useDifferentEmail}
+                  className="text-muted-foreground underline underline-offset-[2px] hover:text-foreground"
+                >
+                  Use a different email
+                </button>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                />
-                <p className="text-[12px] text-muted-foreground">At least 8 characters.</p>
-              </div>
-              <div id="clerk-captcha" />
-            </CardContent>
-            <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                {loading ? 'Creating account…' : 'Sign up'}
-              </Button>
+            ) : (
               <p className="text-center text-[12px] text-muted-foreground">
                 Already have an account?{' '}
                 <Link href="/login" className="font-medium text-brand underline underline-offset-[2px]">
                   Log in
                 </Link>
               </p>
-            </CardFooter>
-          </form>
-        </Card>
-      )}
+            )}
+          </CardFooter>
+        </form>
+      </Card>
     </AuthShell>
   )
 }
