@@ -1,4 +1,4 @@
-# Basar AI
+# Megisti
 
 Multi-brand social image generator. Built with Next.js 14, FastAPI, and Supabase.
 
@@ -9,7 +9,7 @@ Get the app running in 5 steps. You need **Docker**, **Node.js/npm** (for the Su
 ### 1. Clone and enter the repo
 
 ```bash
-git clone <repo-url> && cd basarai
+git clone <repo-url> && cd megisti
 ```
 
 ### 2. Get your Supabase and Clerk credentials
@@ -31,15 +31,9 @@ Supabase is the database, storage, and vault. Auth is Clerk. From the [Clerk Das
 
 ### 3. Create your env files
 
-```bash
-# Backend
-cp backend/.env.example backend/.env
+Create both files by hand. They hold secrets, so they are git-ignored and must never be committed.
 
-# Frontend
-cp frontend/.env.local.example frontend/.env.local
-```
-
-Edit **`backend/.env`** — fill in Supabase and Clerk values:
+Create **`backend/.env`** with your Supabase and Clerk values:
 
 ```bash
 SUPABASE_URL=https://xxxxx.supabase.co
@@ -51,7 +45,7 @@ CLERK_AUTHORIZED_PARTIES=http://localhost:3001,http://localhost:3000
 
 `CLERK_AUTHORIZED_PARTIES` must include the origin the browser actually uses (`http://localhost:3001` under `make up`, `http://localhost:3000` for `npm run dev`, the HTTPS origin in production).
 
-Edit **`frontend/.env.local`**:
+Create **`frontend/.env.local`**:
 
 ```bash
 NEXT_PUBLIC_SUPABASE_URL=https://xxxxx.supabase.co
@@ -110,7 +104,7 @@ For active development with hot-reload, run the backend and frontend directly.
 
 ```bash
 cd backend
-cp .env.example .env   # fill in Supabase and Clerk credentials (see step 2 above)
+# Create .env with your Supabase and Clerk credentials (see "Quick Start" step 3)
 python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
@@ -121,7 +115,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ```bash
 cd frontend
-cp .env.local.example .env.local   # fill in Clerk + Supabase URL (see step 2 above)
+# Create .env.local with your Clerk + Supabase values (see "Quick Start" step 3)
 npm install
 npm run dev
 ```
