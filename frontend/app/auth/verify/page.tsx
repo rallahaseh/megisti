@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useClerk, useSignIn, useSignUp } from '@clerk/nextjs'
+import { useSignIn, useSignUp } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { Button } from '@/components/ui/button'
 import {
@@ -18,48 +18,40 @@ type VerifyStatus = 'loading' | 'verified' | 'expired' | 'client_mismatch' | 'fa
 
 export default function VerifyEmailLinkPage() {
   const [status, setStatus] = useState<VerifyStatus>('loading')
-  const { loaded } = useClerk()
   const { signIn } = useSignIn()
   const { signUp } = useSignUp()
   const startedRef = useRef(false)
 
   useEffect(() => {
-    if (!loaded || startedRef.current) return
+    if (startedRef.current) return
     startedRef.current = true
 
+    const params = new URLSearchParams(window.location.search)
+    const isSignUp = params.get('flow') === 'signup'
+    // Clerk puts the link result in __clerk_status. Use it directly so the
+    // page can answer even when the sign-in or sign-up resource is still loading.
+    const linkStatus = params.get('__clerk_status')
+
+    if (linkStatus === 'client_mismatch' || linkStatus === 'expired') {
+      setStatus(linkStatus)
+      return
+    }
+    if (linkStatus !== 'verified') {
+      setStatus('failed')
+      return
+    }
+
+    // The link was verified in this browser. Finish the flow and activate the session.
     const navigate = ({ decorateUrl }: { decorateUrl: (url: string) => string }) => {
       window.location.href = decorateUrl('/brands')
     }
-
-    async function verify() {
-      const isSignUp = new URLSearchParams(window.location.search).get('flow') === 'signup'
-
-      if (isSignUp) {
-        const { error } = await signUp.verifications.waitForEmailLinkVerification()
-        const linkStatus = signUp.verifications.emailLinkVerification?.status
-        if (error || linkStatus !== 'verified') {
-          setStatus(linkStatus === 'expired' || linkStatus === 'client_mismatch' ? linkStatus : 'failed')
-          return
-        }
-        if (signUp.status !== 'complete') return setStatus('failed')
-        const { error: finalizeError } = await signUp.finalize({ navigate })
-        setStatus(finalizeError ? 'failed' : 'verified')
-        return
-      }
-
-      const { error } = await signIn.emailLink.waitForVerification()
-      const linkStatus = signIn.emailLink.verification?.status
-      if (error || linkStatus !== 'verified') {
-        setStatus(linkStatus === 'expired' || linkStatus === 'client_mismatch' ? linkStatus : 'failed')
-        return
-      }
-      if (signIn.status !== 'complete') return setStatus('failed')
-      const { error: finalizeError } = await signIn.finalize({ navigate })
-      setStatus(finalizeError ? 'failed' : 'verified')
-    }
-
-    void verify()
-  }, [loaded, signIn, signUp])
+    void (async () => {
+      const { error } = isSignUp
+        ? await signUp.finalize({ navigate })
+        : await signIn.finalize({ navigate })
+      setStatus(error ? 'failed' : 'verified')
+    })()
+  }, [signIn, signUp])
 
   const copy = {
     loading: {
