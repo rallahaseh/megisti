@@ -1,9 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useClerk } from '@clerk/nextjs'
-import { EmailLinkErrorCodeStatus, isEmailLinkError } from '@clerk/nextjs/errors'
+import { useSignIn, useSignUp } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,37 +18,40 @@ type VerifyStatus = 'loading' | 'verified' | 'expired' | 'client_mismatch' | 'fa
 
 export default function VerifyEmailLinkPage() {
   const [status, setStatus] = useState<VerifyStatus>('loading')
-  const { handleEmailLinkVerification, loaded } = useClerk()
+  const { signIn } = useSignIn()
+  const { signUp } = useSignUp()
+  const startedRef = useRef(false)
 
   useEffect(() => {
-    if (!loaded) return
+    if (startedRef.current) return
+    startedRef.current = true
 
-    let cancelled = false
+    const params = new URLSearchParams(window.location.search)
+    const isSignUp = params.get('flow') === 'signup'
+    // Clerk puts the link result in __clerk_status. Use it directly so the
+    // page can answer even when the sign-in or sign-up resource is still loading.
+    const linkStatus = params.get('__clerk_status')
 
-    async function verify() {
-      try {
-        await handleEmailLinkVerification({
-          redirectUrlComplete: '/brands',
-        })
-        if (!cancelled) setStatus('verified')
-      } catch (err: unknown) {
-        let next: VerifyStatus = 'failed'
-        if (err instanceof Error && isEmailLinkError(err)) {
-          if (err.code === EmailLinkErrorCodeStatus.Expired) {
-            next = 'expired'
-          } else if (err.code === EmailLinkErrorCodeStatus.ClientMismatch) {
-            next = 'client_mismatch'
-          }
-        }
-        if (!cancelled) setStatus(next)
-      }
+    if (linkStatus === 'client_mismatch' || linkStatus === 'expired') {
+      setStatus(linkStatus)
+      return
+    }
+    if (linkStatus !== 'verified') {
+      setStatus('failed')
+      return
     }
 
-    void verify()
-    return () => {
-      cancelled = true
+    // The link was verified in this browser. Finish the flow and activate the session.
+    const navigate = ({ decorateUrl }: { decorateUrl: (url: string) => string }) => {
+      window.location.href = decorateUrl('/brands')
     }
-  }, [handleEmailLinkVerification, loaded])
+    void (async () => {
+      const { error } = isSignUp
+        ? await signUp.finalize({ navigate })
+        : await signIn.finalize({ navigate })
+      setStatus(error ? 'failed' : 'verified')
+    })()
+  }, [signIn, signUp])
 
   const copy = {
     loading: {
