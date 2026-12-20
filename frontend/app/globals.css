@@ -1,9 +1,9 @@
 /* ============================================================
-   Basar — maps the design system onto the shadcn/ui variable
+   Megisti — maps the design system onto the shadcn/ui variable
    contract (space-separated HSL triplets consumed as hsl(var(--x))).
 
    NAMING TRAP: shadcn's --accent is NOT the brand accent —
-   it is the subtle hover surface. The Basar accent is
+   it is the subtle hover surface. The Megisti accent is
    --primary (petrol) and, per workspace, --brand.
    ============================================================ */
 

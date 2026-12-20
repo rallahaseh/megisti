@@ -1,4 +1,4 @@
-# Basar AI
+# Megisti
 
 Multi-brand social image generator. Built with Next.js 14, FastAPI, and Supabase.
 
@@ -9,7 +9,7 @@ Get the app running in 5 steps. You need **Docker**, **Node.js/npm** (for the Su
 ### 1. Clone and enter the repo
 
 ```bash
-git clone <repo-url> && cd basarai
+git clone <repo-url> && cd megisti
 ```
 
 ### 2. Get your Supabase and Clerk credentials
